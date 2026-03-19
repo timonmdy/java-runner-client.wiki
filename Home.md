@@ -1,49 +1,54 @@
 # Java Runner Client — Wiki
 
-Java Runner Client (JRC) is a desktop application built with Electron, React, and TypeScript for running and managing Java JAR files as persistent background processes. It provides per-profile configuration, live console I/O, system tray integration, and a process scanner.
+Java Runner Client (JRC) is a desktop application built with Electron, React, and TypeScript for running and managing Java JAR files as persistent background processes. It provides per-profile configuration, live console I/O, system tray integration, a process scanner, and both an IPC API (internal) and a REST API (external/programmatic access).
 
 ---
 
 ## Architecture Overview
 
-JRC follows a standard Electron architecture with a strict security boundary between the main process and the renderer.
+JRC follows standard Electron architecture with a strict security boundary between the main and renderer processes, plus an optional HTTP server in the main process for external control.
 
 ```
-┌──────────────────────────────────────────────────────┐
-│  Renderer Process (React + Vite)                     │
-│  src/renderer/                                       │
-│  - React UI components                               │
-│  - AppStore (useReducer context)                     │
-│  - Communicates only via window.api                  │
-└──────────────────────┬───────────────────────────────┘
-                       │  contextBridge (preload.ts)
-┌──────────────────────▼───────────────────────────────┐
-│  Main Process (Node.js / Electron)                   │
-│  src/main/                                           │
-│  - main.ts         — app entry, window, tray, IPC    │
-│  - preload.ts      — secure bridge definition        │
-│  - processManager.ts — spawn/kill/monitor Java procs │
-│  - store.ts        — electron-store persistence      │
-└──────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│  Renderer Process  (React + Vite)                        │
+│  src/renderer/                                           │
+│  - Component tree rooted at App.tsx                      │
+│  - Single useReducer store (AppStore.tsx)                │
+│  - Talks to main only via window.api                     │
+└──────────────────────────┬───────────────────────────────┘
+                           │  contextBridge  (preload.ts)
+┌──────────────────────────▼───────────────────────────────┐
+│  Main Process  (Node.js / Electron)                      │
+│  src/main/                                               │
+│  - main.ts            app entry, window, tray, IPC reg   │
+│  - preload.ts         secure bridge → window.api         │
+│  - processManager.ts  spawn / kill / monitor Java procs  │
+│  - store.ts           electron-store persistence         │
+│  - server.ts          Express REST API (optional)        │
+└──────────────────────────────────────────────────────────┘
+         ▲
+         │  HTTP  (default :3000)
+┌────────┴─────────────────────────────────────────────────┐
+│  External clients  (scripts, CI, other apps)             │
+└──────────────────────────────────────────────────────────┘
 ```
-
-All IPC channel names are defined in a single constants object in `src/main/shared/types.ts` (`IPC`). No magic strings are used anywhere else.
 
 ---
 
 ## Tech Stack
 
-| Layer       | Technology                          | Version  |
-|-------------|-------------------------------------|----------|
-| Runtime     | Electron                            | 28       |
-| UI          | React                               | 18       |
-| Language    | TypeScript                          | 5.3      |
-| Bundler     | Vite                                | 5        |
-| Styling     | Tailwind CSS                        | 3        |
-| State       | React Context + useReducer          | —        |
-| Persistence | electron-store                      | 8        |
-| Packaging   | electron-builder                    | 24       |
-| Icons       | react-icons                         | 5        |
+| Layer       | Technology        | Version |
+|-------------|-------------------|---------|
+| Runtime     | Electron          | 28      |
+| UI          | React             | 18      |
+| Language    | TypeScript        | 5.3     |
+| Bundler     | Vite              | 5       |
+| Styling     | Tailwind CSS      | 3       |
+| State       | React Context + useReducer | — |
+| Persistence | electron-store    | 8       |
+| REST server | Express           | 4       |
+| Packaging   | electron-builder  | 24      |
+| Icons       | react-icons       | 5       |
 
 ---
 
@@ -51,38 +56,40 @@ All IPC channel names are defined in a single constants object in `src/main/shar
 
 ```
 java-runner-client/
-├── resources/              Icon assets (.ico, .png, .icns, .svg)
+├── resources/              Icon assets (.ico .png .icns .svg)
 ├── src/
-│   ├── config/             App-wide configuration files
+│   ├── config/
 │   │   └── FAQ.config.ts   FAQ topic/item definitions
-│   ├── main/               Electron main process
+│   ├── main/
 │   │   ├── shared/
-│   │   │   └── types.ts    Shared types + IPC channel names
-│   │   ├── main.ts         Entry point, window, tray, IPC handlers
-│   │   ├── preload.ts      contextBridge — defines window.api
+│   │   │   └── types.ts    Shared types + IPC channel constants
+│   │   ├── main.ts         App entry, window, tray, IPC handlers
+│   │   ├── preload.ts      contextBridge — exposes window.api
 │   │   ├── processManager.ts  Java process lifecycle
-│   │   └── store.ts        Persistent storage helpers
-│   └── renderer/           React renderer process
+│   │   ├── store.ts        electron-store helpers
+│   │   └── server.ts       Express REST API
+│   └── renderer/
 │       ├── components/
-│       │   ├── common/     Shared UI primitives
+│       │   ├── common/     Button, Input, Toggle, ArgList, PropList,
+│       │   │               Dialog, ContextMenu, TitleBar
 │       │   ├── console/    ConsoleTab
 │       │   ├── faq/        FaqPanel
 │       │   ├── profiles/   ProfileSidebar, ConfigTab, ProfileTab
 │       │   ├── settings/   SettingsTab
-│       │   └── utils/      UtilitiesTab (activity log + scanner)
+│       │   └── utils/      UtilitiesTab
 │       ├── store/
-│       │   └── AppStore.tsx  React context + reducer
+│       │   └── AppStore.tsx  Context + useReducer
 │       ├── styles/
 │       │   └── globals.css
 │       ├── types/
-│       │   └── index.ts    Renderer types + window.api declaration
+│       │   └── index.ts
 │       ├── App.tsx
 │       ├── main.tsx
 │       └── index.html
 ├── tailwind.config.js
 ├── vite.config.ts
-├── tsconfig.json           Renderer TypeScript config
-├── tsconfig.main.json      Main process TypeScript config
+├── tsconfig.json
+├── tsconfig.main.json
 └── package.json
 ```
 
@@ -90,70 +97,47 @@ java-runner-client/
 
 ## Key Concepts
 
-### Profiles
-
-A profile is the central data entity. Each profile maps to exactly one JAR file and stores all configuration needed to spawn it: JVM args, system properties (`-D`), program args, working directory, and java executable path. Profiles are persisted via electron-store and loaded on startup.
+### Profile
+The central data entity. Maps one-to-one with a JAR file and stores all spawn configuration. Persisted via electron-store. See [Profile Schema](Profile-Schema).
 
 ### Process Management
-
-Each profile can have at most one running Java process at a time. The `ProcessManager` class in `processManager.ts` handles spawning, I/O capture, graceful shutdown, auto-restart on crash, and process scanning. See [Process Management](Process-Management) for full technical detail.
+One Java process per profile maximum. Spawned via `child_process.spawn()` with full stdio capture, auto-restart on crash, and system-wide process scanning. See [Process Management](Process-Management).
 
 ### IPC Bridge
+All renderer↔main communication goes through `window.api` (contextBridge). No direct Electron imports in the renderer. See [IPC API](IPC-API).
 
-The renderer never imports Electron directly. All communication goes through `window.api`, which is populated by `preload.ts` using Electron's `contextBridge`. This is the security boundary. See [IPC API](IPC-API) for the full API reference.
+### REST API
+An optional Express HTTP server in the main process exposes JRC's capabilities to external scripts and tooling. See [REST API](REST-API).
 
 ### State Management
-
-Renderer state is managed by a single `useReducer` store (`AppStore.tsx`) wrapped in React Context. There is no external state library. Console logs are persisted to `sessionStorage` per profile so they survive React re-renders but not app restarts.
+Single `useReducer` store in React Context. Console logs are mirrored to `sessionStorage` per profile. See [State Management](State-Management).
 
 ---
 
 ## Getting Started
 
 ### Prerequisites
-
 - Node.js >= 18
 - npm >= 9
-- Java installed and on PATH (or configure per-profile)
+- Java on PATH or configured per-profile
 
 ### Development
-
 ```bash
 npm install
 npm run dev
 ```
 
-Starts Vite dev server on `http://localhost:5173` and launches Electron pointing at it.
-
-### Production Build
-
+### Production build
 ```bash
 npm run dist
 ```
-
-Compiles TypeScript, bundles the renderer with Vite, then packages with electron-builder. Outputs an NSIS installer on Windows, AppImage on Linux.
 
 ---
 
 ## Configuration File Location
 
-electron-store saves configuration to:
-
-| OS      | Path                                                              |
-|---------|-------------------------------------------------------------------|
-| Windows | `%APPDATA%\java-runner-client\java-runner-config.json`            |
-| Linux   | `~/.config/java-runner-client/java-runner-config.json`            |
+| OS      | Path |
+|---------|------|
+| Windows | `%APPDATA%\java-runner-client\java-runner-config.json` |
+| Linux   | `~/.config/java-runner-client/java-runner-config.json` |
 | macOS   | `~/Library/Application Support/java-runner-client/java-runner-config.json` |
-
----
-
-## Wiki Pages
-
-- [Home](Home) — this page
-- [Process Management](Process-Management) — deep dive into process lifecycle, I/O, auto-restart, scanner
-- [IPC API](IPC-API) — overview of the contextBridge API surface
-- [IPC Route: profiles](IPC-Route-profiles) — profile CRUD handlers
-- [IPC Route: process](IPC-Route-process) — process start/stop/input/scan/kill handlers
-- [IPC Route: settings](IPC-Route-settings) — settings get/save handlers
-- [IPC Route: dialog](IPC-Route-dialog) — native file picker dialogs
-- [IPC Route: window](IPC-Route-window) — window minimize/close handlers

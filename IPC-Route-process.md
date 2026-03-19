@@ -1,8 +1,8 @@
 # IPC Route: process
 
-Handlers for the full Java process lifecycle: starting, stopping, sending stdin, querying state, reading the activity log, and the process scanner.
+Handlers for the full Java process lifecycle plus push events for streaming data to the renderer.
 
-All handlers delegate to the `processManager` singleton (`src/main/processManager.ts`). See [Process Management](Process-Management) for deep technical detail.
+All handlers delegate to the `processManager` singleton. See [Process Management](Process-Management) for internals.
 
 ---
 
@@ -10,29 +10,24 @@ All handlers delegate to the `processManager` singleton (`src/main/processManage
 
 **Transport:** invoke
 
-Spawns a Java process for the given profile. Fails if a process for this profile is already running or if no JAR path is set.
+Spawns a Java process for the given profile.
 
 ### Request
-
 ```typescript
 profile: Profile
 ```
 
-The full profile object. The process is spawned using the exact configuration present in this argument.
-
 ### Response
-
 ```typescript
 { ok: boolean; error?: string }
 ```
 
-On success, `ok` is `true`. On failure, `ok` is `false` and `error` contains a human-readable message.
+Fails with `ok: false` if a process is already running for this profile or if `jarPath` is empty.
 
-### Side Effects
-
-- Emits `process:statesUpdate` to the renderer
-- Emits `console:line` system messages (start command, working dir, PID)
-- Appends an entry to the activity log
+### Side effects
+- Emits `process:statesUpdate` to renderer
+- Emits `console:line` system messages (command, working dir, PID)
+- Appends entry to activity log
 
 ---
 
@@ -40,26 +35,22 @@ On success, `ok` is `true`. On failure, `ok` is `false` and `error` contains a h
 
 **Transport:** invoke
 
-Requests termination of the running process for the given profile ID. Marks the process as intentionally stopped to suppress auto-restart.
+Terminates the running process for the given profile ID. Marks as intentionally stopped — suppresses auto-restart.
 
 ### Request
-
 ```typescript
-id: string   // Profile ID
+id: string   // profile ID
 ```
 
 ### Response
-
 ```typescript
 { ok: boolean; error?: string }
 ```
 
-`ok` is `false` with `error: 'Not running'` if no process exists for this profile.
+Returns `{ ok: false, error: 'Not running' }` if no process exists.
 
-### Platform Behavior
-
-- **Windows:** `taskkill /PID {pid} /T /F` — kills entire process tree
-- **Unix:** `SIGTERM`, then `SIGKILL` after 5 seconds if the process has not exited
+**Windows:** `taskkill /PID {pid} /T /F`  
+**Unix:** `SIGTERM` → 5 s → `SIGKILL`
 
 ---
 
@@ -67,22 +58,18 @@ id: string   // Profile ID
 
 **Transport:** invoke
 
-Writes a string to the stdin of the running process. A newline is appended automatically if not already present.
+Writes to the stdin of the running process. A newline is appended if not present. The input is also echoed to the console as a `type: 'input'` line.
 
 ### Request
-
 ```typescript
 profileId: string
 input:     string
 ```
 
 ### Response
-
 ```typescript
 void
 ```
-
-The input is also echoed to the console as a line with `type: 'input'`.
 
 ---
 
@@ -90,21 +77,19 @@ The input is also echoed to the console as a line with `type: 'input'`.
 
 **Transport:** invoke
 
-Returns the current runtime state of all managed (running) processes.
+Returns current runtime state of all active managed processes.
 
 ### Request
-
 No parameters.
 
 ### Response
-
 ```typescript
 ProcessState[]
 
 interface ProcessState {
-  profileId: string
-  running:   boolean
-  pid?:      number
+  profileId:  string
+  running:    boolean
+  pid?:       number
   startedAt?: number
   exitCode?:  number
 }
@@ -114,43 +99,41 @@ Only profiles with an active process appear in this array.
 
 ---
 
-## process:statesUpdate (push)
+## process:statesUpdate  *(push)*
 
 **Transport:** push (main → renderer)
 
-Broadcast on every process start, stop, or external kill. The renderer registers via `window.api.onStatesUpdate(cb)`.
+Broadcast whenever a process starts, stops, or is killed externally.
+
+Register: `const cleanup = window.api.onStatesUpdate(cb)`
 
 ### Payload
-
 ```typescript
 ProcessState[]
 ```
 
-Same shape as `process:getStates` response.
-
 ---
 
-## console:line (push)
+## console:line  *(push)*
 
 **Transport:** push (main → renderer)
 
-Emitted for every line of stdout, stderr, stdin echo, and system messages. The renderer registers via `window.api.onConsoleLine(cb)`.
+Emitted for every line of stdout, stderr, stdin echo, and system messages.
+
+Register: `const cleanup = window.api.onConsoleLine(cb)`
 
 ### Payload
-
 ```typescript
 profileId: string
 line: ConsoleLine
 
 interface ConsoleLine {
-  id:        number                               // Monotonically incrementing per profile
+  id:        number    // monotonically incrementing per profile, session-persistent
   text:      string
   type:      'stdout' | 'stderr' | 'input' | 'system'
-  timestamp: number                               // Unix ms
+  timestamp: number    // Unix ms
 }
 ```
-
-Line IDs are persistent across process restarts within a session.
 
 ---
 
@@ -158,19 +141,17 @@ Line IDs are persistent across process restarts within a session.
 
 **Transport:** invoke
 
-Returns the in-memory activity log of all process start/stop events since app launch.
+Returns the in-memory activity log (newest first, max 500 entries).
 
 ### Request
-
 No parameters.
 
 ### Response
-
 ```typescript
 ProcessLogEntry[]
 
 interface ProcessLogEntry {
-  id:          string    // UUID
+  id:          string
   profileId:   string
   profileName: string
   jarPath:     string
@@ -182,8 +163,6 @@ interface ProcessLogEntry {
 }
 ```
 
-Returned in reverse-chronological order (newest first). Maximum 500 entries.
-
 ---
 
 ## process:clearLog
@@ -192,15 +171,8 @@ Returned in reverse-chronological order (newest first). Maximum 500 entries.
 
 Empties the in-memory activity log. Does not affect running processes.
 
-### Request
-
-No parameters.
-
-### Response
-
-```typescript
-void
-```
+### Request / Response
+None / void.
 
 ---
 
@@ -208,31 +180,29 @@ void
 
 **Transport:** invoke
 
-Scans the entire OS process list and returns all discovered processes. Java processes are identified by process name or command line and sorted first.
+Scans the entire OS process list. Java processes are sorted first.
 
 ### Request
-
 No parameters.
 
 ### Response
-
 ```typescript
 JavaProcessInfo[]
 
 interface JavaProcessInfo {
-  pid:       number
-  name:      string
-  command:   string
-  isJava:    boolean
-  managed:   boolean       // true if JRC spawned this process
-  memoryMB?: number
+  pid:        number
+  name:       string
+  command:    string    // max 400 chars
+  isJava:     boolean
+  managed:    boolean
+  memoryMB?:  number
   startTime?: string
-  threads?:  number
-  jarName?:  string        // extracted from -jar flag if present
+  threads?:   number
+  jarName?:   string
 }
 ```
 
-JRC's own process is excluded from results. Extended fields (`memoryMB`, `threads`, `startTime`) are available on Windows via WMI and may be absent on the `tasklist` fallback or Unix.
+JRC's own process is excluded. Extended fields may be absent on Unix or the Windows fallback scanner.
 
 ---
 
@@ -240,26 +210,20 @@ JRC's own process is excluded from results. Extended fields (`memoryMB`, `thread
 
 **Transport:** invoke
 
-Force-kills an arbitrary process by PID. Works on both JRC-managed and unmanaged processes.
+Force-kills any process by PID, managed or not.
 
 ### Request
-
 ```typescript
 pid: number
 ```
 
 ### Response
-
 ```typescript
 { ok: boolean; error?: string }
 ```
 
-### Platform Behavior
-
-- **Windows:** `taskkill /PID {pid} /T /F`
-- **Unix:** `process.kill(pid, 'SIGKILL')`
-
-If the killed PID matches a managed process, that entry is removed from the `processes` map and a state broadcast is sent.
+**Windows:** `taskkill /PID {pid} /T /F`  
+**Unix:** `process.kill(pid, 'SIGKILL')`
 
 ---
 
@@ -267,20 +231,12 @@ If the killed PID matches a managed process, that entry is removed from the `pro
 
 **Transport:** invoke
 
-Calls `scanAllProcesses()` and kills every process where `isJava === true`. This includes processes not managed by JRC.
+Kills every process where `isJava === true` from the latest scan. Includes processes not managed by JRC.
 
 ### Request
-
 No parameters.
 
 ### Response
-
 ```typescript
 { ok: boolean; killed: number }
 ```
-
-`killed` is the count of processes successfully terminated.
-
-### Warning
-
-This is a destructive operation. Any Java process on the machine — including IDEs, build tools, or servers not started by JRC — will be killed.

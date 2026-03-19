@@ -1,6 +1,6 @@
 # IPC Route: dialog
 
-Handlers that open native OS file picker dialogs. All three handlers use Electron's `dialog.showOpenDialog()` and are attached to `mainWindow` so the dialog is modal to the application window.
+Native OS file picker dialogs. All three handlers use `dialog.showOpenDialog()` attached to `mainWindow`, making them modal to the application.
 
 ---
 
@@ -8,32 +8,20 @@ Handlers that open native OS file picker dialogs. All three handlers use Electro
 
 **Transport:** invoke
 
-Opens a native file open dialog filtered to `.jar` files.
+Opens a file picker filtered to `.jar` files.
 
 ### Request
-
 No parameters.
 
 ### Response
-
 ```typescript
-string | null
+string | null   // absolute path, or null if cancelled
 ```
 
-The absolute path to the selected file, or `null` if the user cancelled.
-
-### Dialog Configuration
-
+### Config
 ```typescript
-{
-  filters: [{ name: 'JAR', extensions: ['jar'] }],
-  properties: ['openFile']
-}
+{ filters: [{ name: 'JAR', extensions: ['jar'] }], properties: ['openFile'] }
 ```
-
-### Usage
-
-Triggered by the folder button next to the "JAR File" input in `ConfigTab → Files & Paths`. On selection, the renderer calls `update({ jarPath: result })` to update the draft profile.
 
 ---
 
@@ -41,31 +29,20 @@ Triggered by the folder button next to the "JAR File" input in `ConfigTab → Fi
 
 **Transport:** invoke
 
-Opens a native directory picker dialog.
+Opens a directory picker.
 
 ### Request
-
 No parameters.
 
 ### Response
-
 ```typescript
 string | null
 ```
 
-The absolute path to the selected directory, or `null` if the user cancelled.
-
-### Dialog Configuration
-
+### Config
 ```typescript
-{
-  properties: ['openDirectory']
-}
+{ properties: ['openDirectory'] }
 ```
-
-### Usage
-
-Triggered by the folder button next to the "Working Directory" input in `ConfigTab → Files & Paths`.
 
 ---
 
@@ -73,35 +50,28 @@ Triggered by the folder button next to the "Working Directory" input in `ConfigT
 
 **Transport:** invoke
 
-Opens a native file open dialog for selecting a Java executable. Accepts `.exe` and any extension (for Unix compatibility).
+Opens a file picker for selecting a Java executable. Accepts `.exe` and any extension (Unix compatibility).
 
 ### Request
-
 No parameters.
 
 ### Response
-
 ```typescript
 string | null
 ```
 
-The absolute path to the selected executable, or `null` if the user cancelled.
-
-### Dialog Configuration
-
+### Config
 ```typescript
-{
-  filters: [{ name: 'Executable', extensions: ['exe', '*'] }],
-  properties: ['openFile']
-}
+{ filters: [{ name: 'Executable', extensions: ['exe', '*'] }], properties: ['openFile'] }
 ```
-
-### Usage
-
-Triggered by the folder button next to the "Java Executable" input in `ConfigTab → Files & Paths`. If left empty, the profile uses `java` from the system PATH.
 
 ---
 
-## Notes
+## Usage pattern
 
-All three handlers are `async` and `await` the dialog result before returning. The renderer `await`s the handler response via `window.api.pickJar()` etc. and checks for `null` before applying the value to the draft profile.
+All three are called from the folder icon buttons in `ConfigTab → Files & Paths`. The renderer checks for `null` before applying the returned path to the draft profile:
+
+```typescript
+const p = await window.api.pickJar()
+if (p) update({ jarPath: p })
+```
